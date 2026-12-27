@@ -1,6 +1,7 @@
 package ai.affiora.mobileclaw.agent.backend
 
-import ai.affiora.mobileclaw.data.model.ContentBlock
+import ai.affiora.mobileclaw.data.model.*
+import kotlinx.serialization.json.JsonObject
 import com.google.common.truth.Truth.assertThat
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -179,5 +180,45 @@ class OpenAiReasoningContentTest {
 
         assertThat((resp.content[0] as ContentBlock.TextBlock).text).isEqualTo("short answer")
         assertThat(resp.thinkingText).isNull()
+    }
+}
+
+class NoaLocalTest {
+    private val empty = JsonObject(emptyMap())
+    private val tools = (listOf("app", "alarm", "flashlight", "system") + (1..25).map { "other$it" })
+        .map { ClaudeTool(it, "schema".repeat(200), empty) }
+    private fun request(text: String) = ClaudeRequest("noa", listOf(ClaudeMessage("user", ClaudeContent.Text(text))),
+        "You are MobileClaw, " + "x".repeat(22000), tools, 4096)
+
+    @Test fun greetingWithoutSchemas() {
+        val result = NoaLocal.prepare(request("Salom"))
+        assertThat(result.tools).isNull()
+        assertThat(result.system.orEmpty()).contains("Xo‘jayin")
+        assertThat(result.system.orEmpty().length).isLessThan(800)
+    }
+
+    @Test fun phoneActions() {
+        mapOf("Chiroqni yoq" to "flashlight", "Zaryad qancha?" to "system",
+            "Telegramni och" to "app", "Taymer qo‘y" to "alarm", "@other3 test" to "other3").forEach { (text, expected) ->
+            assertThat(NoaLocal.prepare(request(text)).tools?.single()?.name).isEqualTo(expected)
+        }
+    }
+
+    @Test fun activeTurnSurvivesLargeHistory() {
+        val r = request("Fonarni yoq")
+        val active = r.messages + listOf(
+            ClaudeMessage("assistant", ClaudeContent.ContentList(listOf(ContentBlock.ToolUseBlock("id", "flashlight", empty)))),
+            ClaudeMessage("user", ClaudeContent.ContentList(listOf(ContentBlock.ToolResultBlock("id", "ok")))))
+        val old = request("x".repeat(4000)).messages + ClaudeMessage("assistant", ClaudeContent.Text("ok"))
+        val result = NoaLocal.prepare(r.copy(messages = old + active))
+        assertThat(result.messages).isEqualTo(active)
+        assertThat(result.tools?.single()?.name).isEqualTo("flashlight")
+    }
+
+    @Test fun rejectUnlistedCalls() {
+        val call = ContentBlock.ToolUseBlock("id", "app", empty)
+        org.junit.jupiter.api.Assertions.assertThrows(ai.affiora.mobileclaw.agent.ClaudeApiException::class.java) {
+            NoaLocal.checkCalls(NoaLocal.prepare(request("Salom")), listOf(call))
+        }
     }
 }
