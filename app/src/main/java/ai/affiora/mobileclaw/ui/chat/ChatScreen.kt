@@ -229,7 +229,7 @@ fun ChatScreen(
                         title = {
                             Column {
                                 Text(
-                                    text = "MobileClaw",
+                                    text = "Noa",
                                     fontWeight = FontWeight.Bold,
                                 )
                                 if (tokenUsage.totalTokens > 0) {
